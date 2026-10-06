@@ -265,6 +265,246 @@ const AdminDashboard = ({
         });
 
     // ============================================================
+    // ATTENDANCE OVERVIEW
+    // NEW FUNCTIONALITY
+    // ============================================================
+
+    const getTodayIST =
+        () => {
+            return new Date().toLocaleDateString(
+                "en-CA",
+                {
+                    timeZone:
+                        "Asia/Kolkata",
+                }
+            );
+        };
+
+    const [
+        attendanceOverviewDate,
+        setAttendanceOverviewDate,
+    ] =
+        useState(
+            getTodayIST()
+        );
+
+    const [
+        attendanceOverview,
+        setAttendanceOverview,
+    ] =
+        useState({
+            presentCount:
+                0,
+
+            employees:
+                [],
+        });
+
+    const [
+        attendanceOverviewLoading,
+        setAttendanceOverviewLoading,
+    ] =
+        useState(
+            false
+        );
+
+    // ============================================================
+    // FETCH ATTENDANCE OVERVIEW
+    // NEW FUNCTIONALITY
+    // ============================================================
+
+    useEffect(
+        () => {
+            const fetchAttendanceOverview =
+                async () => {
+                    try {
+                        setAttendanceOverviewLoading(
+                            true
+                        );
+
+                        const response =
+                            await api.get(
+                                "/attendance/admin/daily-overview",
+                                {
+                                    params: {
+                                        date:
+                                            attendanceOverviewDate,
+                                    },
+                                }
+                            );
+
+                        setAttendanceOverview({
+                            presentCount:
+                                response.data
+                                    ?.presentCount ??
+                                0,
+
+                            employees:
+                                response.data
+                                    ?.employees ||
+                                [],
+                        });
+
+                    } catch (
+                        error
+                    ) {
+                        console.error(
+                            "Failed to load attendance overview:",
+                            error
+                        );
+
+                        setAttendanceOverview({
+                            presentCount:
+                                0,
+
+                            employees:
+                                [],
+                        });
+
+                        toast.error(
+                            error.response
+                                ?.data
+                                ?.error ||
+                                "Failed to load attendance overview"
+                        );
+
+                    } finally {
+                        setAttendanceOverviewLoading(
+                            false
+                        );
+                    }
+                };
+
+            if (
+                attendanceOverviewDate
+            ) {
+                fetchAttendanceOverview();
+            }
+
+        },
+        [
+            attendanceOverviewDate,
+        ]
+    );
+
+    // ============================================================
+    // ATTENDANCE OVERVIEW FORMATTERS
+    // NEW FUNCTIONALITY
+    // ============================================================
+
+    const formatAttendanceTime =
+        (
+            value
+        ) => {
+            if (
+                !value
+            ) {
+                return "-";
+            }
+
+            try {
+                return new Date(
+                    value
+                ).toLocaleTimeString(
+                    "en-IN",
+                    {
+                        timeZone:
+                            "Asia/Kolkata",
+
+                        hour:
+                            "2-digit",
+
+                        minute:
+                            "2-digit",
+
+                        hour12:
+                            true,
+                    }
+                );
+
+            } catch {
+                return "-";
+            }
+        };
+
+    const formatWorkingHours =
+        (
+            hours
+        ) => {
+            if (
+                hours ===
+                    null ||
+                hours ===
+                    undefined ||
+                Number.isNaN(
+                    Number(
+                        hours
+                    )
+                )
+            ) {
+                return "-";
+            }
+
+            const totalMinutes =
+                Math.max(
+                    0,
+                    Math.round(
+                        Number(
+                            hours
+                        ) *
+                            60
+                    )
+                );
+
+            const hourPart =
+                Math.floor(
+                    totalMinutes /
+                        60
+                );
+
+            const minutePart =
+                totalMinutes %
+                60;
+
+            return `${hourPart}h ${minutePart}m`;
+        };
+
+    const formatAttendanceDate =
+        (
+            date
+        ) => {
+            if (
+                !date
+            ) {
+                return "";
+            }
+
+            try {
+                return new Date(
+                    `${date}T12:00:00+05:30`
+                ).toLocaleDateString(
+                    "en-GB",
+                    {
+                        timeZone:
+                            "Asia/Kolkata",
+
+                        day:
+                            "2-digit",
+
+                        month:
+                            "short",
+
+                        year:
+                            "numeric",
+                    }
+                );
+
+            } catch {
+                return date;
+            }
+        };
+
+    // ============================================================
     // FETCH EMPLOYEES
     // ============================================================
 
@@ -680,8 +920,7 @@ const AdminDashboard = ({
                 return "";
             }
         };
-
-    // ============================================================
+            // ============================================================
     // FETCH EXISTING ATTENDANCE FOR ADMIN
     // ============================================================
 
@@ -1240,6 +1479,7 @@ const AdminDashboard = ({
                                 15
                             }
                         />
+
                         Attendance Override
                     </button>
 
@@ -1258,6 +1498,7 @@ const AdminDashboard = ({
                                 15
                             }
                         />
+
                         Employee Documents
                     </button>
 
@@ -1588,6 +1829,329 @@ const AdminDashboard = ({
                 )}
 
             </div>
+                        {/* =====================================================
+                ATTENDANCE OVERVIEW
+                NEW FUNCTIONALITY
+            ===================================================== */}
+
+            <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+
+                {/* HEADER */}
+
+                <div className="flex flex-col gap-4 border-b border-slate-100 px-5 py-5 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+
+                    <div className="flex items-center gap-3">
+
+                        <div className="rounded-xl bg-indigo-50 p-2.5 text-indigo-600">
+
+                            <UserRoundCheck
+                                size={
+                                    20
+                                }
+                            />
+
+                        </div>
+
+                        <div>
+
+                            <h2 className="text-base font-bold text-slate-900">
+                                Attendance Overview
+                            </h2>
+
+                            <p className="mt-0.5 text-xs text-slate-500">
+                                View employee attendance for any selected date
+                            </p>
+
+                        </div>
+
+                    </div>
+
+                    {/* DATE SELECTOR */}
+
+                    <div className="relative">
+
+                        <CalendarDays
+                            size={
+                                16
+                            }
+                            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+                        />
+
+                        <input
+                            type="date"
+                            value={
+                                attendanceOverviewDate
+                            }
+                            max={
+                                getTodayIST()
+                            }
+                            onChange={(
+                                event
+                            ) =>
+                                setAttendanceOverviewDate(
+                                    event.target.value
+                                )
+                            }
+                            className="cursor-pointer rounded-xl border border-slate-200 bg-white py-2.5 pl-10 pr-3 text-sm font-medium text-slate-700 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
+                        />
+
+                    </div>
+
+                </div>
+
+                {/* ATTENDANCE SUMMARY */}
+
+                <div className="border-b border-slate-100 bg-slate-50/50 px-5 py-5 sm:px-6">
+
+                    <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+
+                        <div>
+
+                            <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                                Present Employees
+                            </p>
+
+                            <div className="mt-1 flex items-end gap-2">
+
+                                <p className="text-3xl font-bold text-slate-900">
+
+                                    {attendanceOverviewLoading
+                                        ? "-"
+                                        : attendanceOverview.presentCount}
+
+                                </p>
+
+                                <p className="mb-1 text-xs text-slate-500">
+                                    employees
+                                </p>
+
+                            </div>
+
+                        </div>
+
+                        {!attendanceOverviewLoading && (
+
+                            <p className="text-sm text-slate-500">
+
+                                <span className="font-semibold text-slate-700">
+                                    {
+                                        attendanceOverview.presentCount
+                                    }
+                                </span>{" "}
+                                employees present on{" "}
+
+                                <span className="font-semibold text-slate-700">
+                                    {
+                                        formatAttendanceDate(
+                                            attendanceOverviewDate
+                                        )
+                                    }
+                                </span>
+
+                            </p>
+
+                        )}
+
+                    </div>
+
+                </div>
+
+                {/* LOADING */}
+
+                {attendanceOverviewLoading ? (
+
+                    <div className="flex items-center justify-center gap-2 py-14 text-sm text-slate-500">
+
+                        <Loader2 className="h-5 w-5 animate-spin text-indigo-600" />
+
+                        <span>
+                            Loading attendance...
+                        </span>
+
+                    </div>
+
+                ) : attendanceOverview.employees.length ===
+                  0 ? (
+
+                    /* EMPTY STATE */
+
+                    <div className="px-6 py-14 text-center">
+
+                        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-slate-100">
+
+                            <UserRoundCheck className="h-5 w-5 text-slate-400" />
+
+                        </div>
+
+                        <p className="mt-3 text-sm font-semibold text-slate-700">
+                            No employees present
+                        </p>
+
+                        <p className="mt-1 text-xs text-slate-400">
+                            No attendance records were found for{" "}
+                            {
+                                formatAttendanceDate(
+                                    attendanceOverviewDate
+                                )
+                            }.
+                        </p>
+
+                    </div>
+
+                ) : (
+
+                    /* ATTENDANCE TABLE */
+
+                    <div className="overflow-x-auto">
+
+                        <table className="w-full">
+
+                            <thead>
+
+                                <tr className="border-b border-slate-200 bg-slate-50">
+
+                                    <th className="px-6 py-3.5 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
+                                        Employee
+                                    </th>
+
+                                    <th className="px-6 py-3.5 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
+                                        Check In
+                                    </th>
+
+                                    <th className="px-6 py-3.5 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
+                                        Check Out
+                                    </th>
+
+                                    <th className="px-6 py-3.5 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
+                                        Working Hours
+                                    </th>
+
+                                </tr>
+
+                            </thead>
+
+                            <tbody className="divide-y divide-slate-100">
+
+                                {attendanceOverview.employees.map(
+                                    (
+                                        employee
+                                    ) => (
+
+                                        <tr
+                                            key={
+                                                employee.attendanceId ||
+                                                employee.employeeId
+                                            }
+                                            className="transition-colors hover:bg-slate-50/80"
+                                        >
+
+                                            {/* EMPLOYEE NAME */}
+
+                                            <td className="px-6 py-4">
+
+                                                <div className="flex items-center gap-3">
+
+                                                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-indigo-50 text-xs font-bold uppercase text-indigo-600">
+
+                                                        {employee.name
+                                                            ?.[0] ||
+                                                            "E"}
+
+                                                    </div>
+
+                                                    <p className="whitespace-nowrap text-sm font-semibold text-slate-800">
+                                                        {
+                                                            employee.name
+                                                        }
+                                                    </p>
+
+                                                </div>
+
+                                            </td>
+
+                                            {/* CHECK IN */}
+
+                                            <td className="px-6 py-4">
+
+                                                <span className="whitespace-nowrap text-sm font-medium text-slate-700">
+
+                                                    {
+                                                        formatAttendanceTime(
+                                                            employee.checkIn
+                                                        )
+                                                    }
+
+                                                </span>
+
+                                            </td>
+
+                                            {/* CHECK OUT */}
+
+                                            <td className="px-6 py-4">
+
+                                                {employee.checkOut ? (
+
+                                                    <span className="whitespace-nowrap text-sm font-medium text-slate-700">
+
+                                                        {
+                                                            formatAttendanceTime(
+                                                                employee.checkOut
+                                                            )
+                                                        }
+
+                                                    </span>
+
+                                                ) : attendanceOverviewDate ===
+                                                  getTodayIST() ? (
+
+                                                    <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700">
+
+                                                        <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+
+                                                        Working
+
+                                                    </span>
+
+                                                ) : (
+
+                                                    <span className="text-sm text-slate-400">
+                                                        -
+                                                    </span>
+
+                                                )}
+
+                                            </td>
+
+                                            {/* WORKING HOURS */}
+
+                                            <td className="px-6 py-4">
+
+                                                <span className="inline-flex whitespace-nowrap rounded-lg bg-slate-100 px-2.5 py-1 text-sm font-semibold text-slate-700">
+
+                                                    {
+                                                        formatWorkingHours(
+                                                            employee.workingHours
+                                                        )
+                                                    }
+
+                                                </span>
+
+                                            </td>
+
+                                        </tr>
+
+                                    )
+                                )}
+
+                            </tbody>
+
+                        </table>
+
+                    </div>
+
+                )}
+
+            </div>
 
             {/* =====================================================
                 SNAPSHOT MODAL
@@ -1684,8 +2248,7 @@ const AdminDashboard = ({
                     document.body
 
                 )}
-
-            {/* =====================================================
+                            {/* =====================================================
                 EMPLOYEE DOCUMENT MODAL
                 EXISTING FUNCTIONALITY
             ===================================================== */}

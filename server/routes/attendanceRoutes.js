@@ -12,9 +12,9 @@ import {
     getAttendance,
     correctMissedAttendance,
 
-    // NEW ADMIN FUNCTIONS
     getAdminAttendanceRecord,
     adminOverrideAttendance,
+    getAdminDailyAttendanceOverview,
 } from "../controllers/attendanceController.js";
 
 const attendanceRouter =
@@ -51,11 +51,12 @@ attendanceRouter.get(
 // ============================================================
 
 // Get one employee's attendance for selected date
+// Admin daily attendance overview
 attendanceRouter.get(
-    "/admin/record",
+    "/admin/daily-overview",
     protect,
     protectAdmin,
-    getAdminAttendanceRecord
+    getAdminDailyAttendanceOverview
 );
 
 // Unlimited admin attendance override

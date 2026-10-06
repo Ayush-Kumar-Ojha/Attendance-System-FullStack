@@ -1366,3 +1366,113 @@ export const adminOverrideAttendance =
                 });
         }
     };
+export const getAdminDailyAttendanceOverview = async (req, res) => {
+    try {
+        const date =
+            req.query.date ||
+            getTodayISTString();
+
+        const { start, end } =
+            getISTDayRange(date);
+
+        const attendanceRecords =
+            await Attendance.find({
+                date: {
+                    $gte: start,
+                    $lt: end,
+                },
+
+                // PRESENT + LATE both mean the employee attended
+                status: {
+                    $in: [
+                        "PRESENT",
+                        "LATE",
+                    ],
+                },
+            })
+                .populate(
+                    "employeeId",
+                    "firstName lastName"
+                )
+                .sort({
+                    checkIn: 1,
+                });
+
+        const now =
+            new Date();
+
+        const employees =
+            attendanceRecords
+                .filter(
+                    (record) =>
+                        record.employeeId &&
+                        !record.employeeId
+                            .isDeleted
+                )
+                .map((record) => {
+                    let workingHours =
+                        record.workingHours;
+
+                    // For an employee who is currently
+                    // checked in but has not checked out,
+                    // calculate live working hours.
+                    if (
+                        record.checkIn &&
+                        !record.checkOut &&
+                        date ===
+                        getTodayISTString()
+                    ) {
+                        workingHours =
+                            getWorkingHours(
+                                record.checkIn,
+                                now
+                            );
+                    }
+
+                    return {
+                        employeeId:
+                            record.employeeId
+                                ._id,
+
+                        name:
+                            `${record.employeeId.firstName || ""} ${record.employeeId.lastName || ""}`.trim() ||
+                            "Employee",
+
+                        checkIn:
+                            record.checkIn ||
+                            null,
+
+                        checkOut:
+                            record.checkOut ||
+                            null,
+
+                        workingHours:
+                            workingHours ??
+                            0,
+                    };
+                });
+
+        return res.json({
+            success: true,
+
+            date,
+
+            presentCount:
+                employees.length,
+
+            employees,
+        });
+    } catch (error) {
+        console.error(
+            "Admin Daily Attendance Overview Error:",
+            error
+        );
+
+        return res
+            .status(500)
+            .json({
+                error:
+                    "Failed to fetch daily attendance overview.",
+            });
+    }
+};
