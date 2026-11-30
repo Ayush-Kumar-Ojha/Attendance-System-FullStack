@@ -14,162 +14,7 @@ import {
 import api from "../../api/axios";
 import toast from "react-hot-toast";
 
-const MONTHLY_PAID_LEAVE_LIMIT =
-    3;
-
-// ============================================================
-// HELPERS
-// ============================================================
-
-const getLeaveDays = (
-    leave
-) => {
-    if (
-        leave?.type ===
-        "HALF_DAY"
-    ) {
-        return 0.5;
-    }
-
-    const start =
-        new Date(
-            leave?.startDate
-        );
-
-    const end =
-        new Date(
-            leave?.endDate ||
-            leave?.startDate
-        );
-
-    if (
-        Number.isNaN(
-            start.getTime()
-        ) ||
-        Number.isNaN(
-            end.getTime()
-        )
-    ) {
-        return 0;
-    }
-
-    return (
-        Math.round(
-            (
-                end.getTime() -
-                start.getTime()
-            ) /
-            (
-                1000 *
-                60 *
-                60 *
-                24
-            )
-        ) + 1
-    );
-};
-
-// ============================================================
-// CALCULATE POSSIBLE PAID DAYS
-//
-// Used only for warning.
-//
-// Includes:
-// - already approved paid leaves
-// - pending leave requests
-//
-// Excludes:
-// - rejected
-// - approved LOP
-// - compensatory leave
-// ============================================================
-
-const getPotentialPaidDaysForMonth =
-    (
-        leaves,
-        startDate
-    ) => {
-        const requestDate =
-            new Date(
-                startDate
-            );
-
-        if (
-            Number.isNaN(
-                requestDate.getTime()
-            )
-        ) {
-            return 0;
-        }
-
-        return leaves
-            .filter(
-                (
-                    leave
-                ) => {
-                    if (
-                        !leave?.startDate
-                    ) {
-                        return false;
-                    }
-
-                    const leaveDate =
-                        new Date(
-                            leave.startDate
-                        );
-
-                    const sameMonth =
-                        leaveDate.getMonth() ===
-                        requestDate.getMonth() &&
-                        leaveDate.getFullYear() ===
-                        requestDate.getFullYear();
-
-                    if (!sameMonth) {
-                        return false;
-                    }
-
-                    if (
-                        leave.type ===
-                        "COMPENSATORY"
-                    ) {
-                        return false;
-                    }
-
-                    if (
-                        leave.status ===
-                        "REJECTED"
-                    ) {
-                        return false;
-                    }
-
-                    if (
-                        leave.status ===
-                        "PENDING"
-                    ) {
-                        return true;
-                    }
-
-                    return (
-                        leave.status ===
-                        "APPROVED" &&
-                        !leave.isLop &&
-                        leave.paymentType !==
-                        "UNPAID"
-                    );
-                }
-            )
-            .reduce(
-                (
-                    total,
-                    leave
-                ) =>
-                    total +
-                    getLeaveDays(
-                        leave
-                    ),
-                0
-            );
-    };
+import { exceedsPaidAllowance, indiaDate, MONTHLY_PAID_LEAVE_LIMIT } from "../../utils/leaveBalance";
 
 // ============================================================
 // COMPONENT
@@ -181,6 +26,7 @@ const ApplyLeaveModal = ({
     onSuccess,
     leaves = [],
     employeeGender = "",
+    employeeJoinDate,
 }) => {
     const [
         loading,
@@ -194,20 +40,7 @@ const ApplyLeaveModal = ({
     ] =
         useState("SICK");
 
-    const today =
-        new Date();
-
-    const tomorrow =
-        new Date(today);
-
-    tomorrow.setDate(
-        today.getDate() + 1
-    );
-
-    const minDate =
-        tomorrow
-            .toISOString()
-            .split("T")[0];
+    const minDate = indiaDate();
 
     const isHalfDay =
         leaveType ===
@@ -354,57 +187,10 @@ const ApplyLeaveModal = ({
             }
 
             // =================================================
-            // 3-DAY MONTHLY PAID LEAVE REMINDER
-            //
-            // IMPORTANT:
-            // This DOES NOT stop the employee from applying.
-            // It only warns them.
-            //
-            // Admin still decides:
-            // Accept / LOP / Reject.
-            // =================================================
-
-            if (
-                !isCompensatory &&
-                data.startDate
-            ) {
-                const existingPotentialPaidDays =
-                    getPotentialPaidDaysForMonth(
-                        leaves,
-                        data.startDate
-                    );
-
-                const requestedDays =
-                    getLeaveDays({
-                        type:
-                            data.type,
-
-                        startDate:
-                            data.startDate,
-
-                        endDate:
-                            data.endDate,
-                    });
-
-                const potentialTotal =
-                    existingPotentialPaidDays +
-                    requestedDays;
-
-                if (
-                    potentialTotal >
-                    MONTHLY_PAID_LEAVE_LIMIT
-                ) {
-                    toast(
-                        `Reminder: this request may take you above your ${MONTHLY_PAID_LEAVE_LIMIT}-day paid leave allowance for this month. You can still submit the request. The admin will decide whether the leave is accepted as paid leave or Loss of Pay.`,
-                        {
-                            icon:
-                                "⚠️",
-
-                            duration:
-                                7000,
-                        }
-                    );
-                }
+            if (!isCompensatory && exceedsPaidAllowance(leaves, data, employeeJoinDate)) {
+                toast("This request may exceed your paid leave balance, including carryover. You can still submit it for admin review.", {
+                    duration: 7000,
+                });
             }
 
             await submitLeave(
@@ -590,11 +376,7 @@ const ApplyLeaveModal = ({
                                 type="date"
                                 name="workedDate"
                                 required
-                                max={new Date()
-                                    .toISOString()
-                                    .split(
-                                        "T"
-                                    )[0]}
+                                max={minDate}
                                 className="w-full text-sm bg-white"
                             />
 
@@ -698,31 +480,13 @@ const ApplyLeaveModal = ({
                     {/* POLICY */}
 
                     <div className="rounded-xl border border-indigo-100 bg-indigo-50/50 p-3 text-xs leading-relaxed text-indigo-700">
-                        Employees
-                        have
-                        a
-                        monthly
-                        paid
-                        leave
-                        allowance
-                        of{" "}
-                        <strong>
-                            {
-                                MONTHLY_PAID_LEAVE_LIMIT
-                            }{" "}
-                            days
-                        </strong>
-                        .
-
-                        {" "}
-
+                        Employees earn <strong>{MONTHLY_PAID_LEAVE_LIMIT} paid leave days</strong> each month.
+                        Unused days carry into the next month.{" "}
                         If
                         your
                         request
                         exceeds
-                        the
-                        monthly
-                        allowance,
+                        your available paid leave balance,
                         you
                         can
                         still

@@ -10,6 +10,14 @@ import sendEmail from "../config/nodemailer.js";
 // HELPERS
 // ============================================================
 
+const parseLeaveDate = (value) => {
+    if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+    const date = new Date(value + "T00:00:00.000Z");
+    return Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value
+        ? null
+        : date;
+};
+
 const getLeaveDayCount = (leave) => {
     if (leave.type === "HALF_DAY") {
         return 0.5;
@@ -193,30 +201,16 @@ export const createLeave = async (
         // DATE VALIDATION
         // ====================================================
 
-        const today =
-            new Date();
+        const today = new Intl.DateTimeFormat("en-CA", {
+            timeZone: "Asia/Kolkata",
+            year: "numeric",
+            month: "2-digit",
+            day: "2-digit",
+        }).format(new Date());
+        const leaveStartDate = parseLeaveDate(startDate);
+        const leaveEndDate = parseLeaveDate(endDate);
 
-        today.setHours(
-            0,
-            0,
-            0,
-            0
-        );
-
-        const leaveStartDate =
-            new Date(startDate);
-
-        const leaveEndDate =
-            new Date(endDate);
-
-        if (
-            Number.isNaN(
-                leaveStartDate.getTime()
-            ) ||
-            Number.isNaN(
-                leaveEndDate.getTime()
-            )
-        ) {
+        if (!leaveStartDate || !leaveEndDate) {
             return res
                 .status(400)
                 .json({
@@ -225,29 +219,12 @@ export const createLeave = async (
                 });
         }
 
-        leaveStartDate.setHours(
-            0,
-            0,
-            0,
-            0
-        );
-
-        leaveEndDate.setHours(
-            0,
-            0,
-            0,
-            0
-        );
-
-        if (
-            leaveStartDate <= today ||
-            leaveEndDate <= today
-        ) {
+        if (startDate < today || endDate < today) {
             return res
                 .status(400)
                 .json({
                     error:
-                        "Leave dates must be in the future",
+                        "Leave dates must be today or later",
                 });
         }
 

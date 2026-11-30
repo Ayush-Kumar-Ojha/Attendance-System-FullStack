@@ -31,12 +31,13 @@ import {
 import api from "../api/axios";
 import toast from "react-hot-toast";
 
+import { daysInMonth, getPaidAllowance, indiaDate } from "../utils/leaveBalance";
+
 // ============================================================
 // CONSTANTS
 // ============================================================
 
-const MONTHLY_PAID_LEAVE_LIMIT =
-  3;
+
 
 const currentDate =
   new Date();
@@ -101,7 +102,8 @@ const calculateMonthlyStats =
   (
     leavesList,
     selectedMonth,
-    selectedYear
+    selectedYear,
+    joinDate
   ) => {
     const monthNum =
       selectedMonth
@@ -118,35 +120,9 @@ const calculateMonthlyStats =
         )
         : currentDate.getFullYear();
 
-    // ========================================================
-    // FILTER SELECTED MONTH
-    // ========================================================
-
-    const monthLeaves =
-      leavesList.filter(
-        (
-          leave
-        ) => {
-          if (
-            !leave.startDate
-          ) {
-            return false;
-          }
-
-          const d =
-            new Date(
-              leave.startDate
-            );
-
-          return (
-            d.getMonth() +
-            1 ===
-            monthNum &&
-            d.getFullYear() ===
-            yearNum
-          );
-        }
-      );
+    const month = `${yearNum}-${String(monthNum).padStart(2, "0")}`;
+    const monthLeaves = leavesList.filter(leave => daysInMonth(leave, month) > 0);
+    const { allowance, carriedIn } = getPaidAllowance(leavesList, month, joinDate);
 
     const approvedLeaves =
       monthLeaves.filter(
@@ -182,10 +158,7 @@ const calculateMonthlyStats =
       (
         leave
       ) => {
-        const days =
-          getLeaveDays(
-            leave
-          );
+        const days = daysInMonth(leave, month);
 
         totalApprovedDays +=
           days;
@@ -219,54 +192,9 @@ const calculateMonthlyStats =
       }
     );
 
-    // ========================================================
-    // PAID LEAVE USED
-    //
-    // Employee has max 3 days in paid monthly pocket.
-    // ========================================================
-
-    const quotaPaidUsed =
-      Math.min(
-        MONTHLY_PAID_LEAVE_LIMIT,
-        paidApprovedDays
-      );
-
-    // ========================================================
-    // PAID LEAVE REMAINING
-    // ========================================================
-
-    const quotaPaidRemaining =
-      Math.max(
-        0,
-
-        MONTHLY_PAID_LEAVE_LIMIT -
-        quotaPaidUsed
-      );
-
-    // ========================================================
-    // EXTRA DAYS
-    //
-    // IMPORTANT:
-    //
-    // Extra Days DOES NOT automatically mean LOP.
-    //
-    // It only tells how many approved non-compensatory leave
-    // days crossed the normal 3-day monthly allowance.
-    //
-    // Admin separately decides LOP.
-    // ========================================================
-
-    const quotaRelevantApprovedDays =
-      paidApprovedDays +
-      lopDays;
-
-    const extraDaysTaken =
-      Math.max(
-        0,
-
-        quotaRelevantApprovedDays -
-        MONTHLY_PAID_LEAVE_LIMIT
-      );
+    const quotaPaidUsed = Math.min(allowance, paidApprovedDays);
+    const quotaPaidRemaining = Math.max(0, allowance - quotaPaidUsed);
+    const extraDaysTaken = Math.max(0, paidApprovedDays + lopDays - allowance);
 
     return {
       monthName:
@@ -282,6 +210,8 @@ const calculateMonthlyStats =
         ),
 
       yearNum,
+      allowance,
+      carriedIn,
 
       totalApprovedDays,
 
@@ -560,6 +490,9 @@ const Leave = () => {
   // FETCH LEAVES
   // ==========================================================
 
+  const [balanceHistory, setBalanceHistory] = useState([]);
+  const [employeeJoinDate, setEmployeeJoinDate] = useState(null);
+
   const fetchLeaves =
     useCallback(
       async () => {
@@ -600,13 +533,14 @@ const Leave = () => {
             }
           }
 
-          const res =
-            await api.get(
-              "/leave",
-              {
-                params,
-              }
-            );
+          const [res, history] = await Promise.all([
+            api.get("/leave", { params }),
+            isAdmin && filterEmployeeId && (params.month || params.year || params.status)
+              ? api.get("/leave", { params: { employeeId: filterEmployeeId } })
+              : null,
+          ]);
+          setBalanceHistory(history?.data?.data ?? res.data.data ?? []);
+          setEmployeeJoinDate(res.data.employee?.joinDate ?? null);
 
           setLeaves(
             res.data
@@ -881,14 +815,18 @@ const Leave = () => {
     useMemo(
       () =>
         calculateMonthlyStats(
-          filteredLeaves,
-          filterMonth,
-          filterYear
+          balanceHistory,
+          filterMonth || Number(indiaDate().slice(5, 7)),
+          filterYear || Number(indiaDate().slice(0, 4)),
+          isAdmin ? selectedEmployeeObj?.joinDate : employeeJoinDate
         ),
       [
-        filteredLeaves,
+        balanceHistory,
         filterMonth,
         filterYear,
+        isAdmin,
+        selectedEmployeeObj,
+        employeeJoinDate,
       ]
     );
 
@@ -1280,9 +1218,9 @@ const Leave = () => {
                   allowance:{" "}
 
                   {
-                    MONTHLY_PAID_LEAVE_LIMIT
+                    monthlyStats.allowance
                   }{" "}
-                  days
+                  days ({monthlyStats.carriedIn} carried over)
                 </p>
               </div>
             </div>
@@ -1406,7 +1344,7 @@ const Leave = () => {
                     <span className="text-xs font-medium text-slate-400 ml-1">
                       /{" "}
                       {
-                        MONTHLY_PAID_LEAVE_LIMIT
+                        monthlyStats.allowance
                       }
                     </span>
                   </p>
@@ -1441,7 +1379,7 @@ const Leave = () => {
                     <span className="text-xs font-medium text-slate-400 ml-1">
                       /{" "}
                       {
-                        MONTHLY_PAID_LEAVE_LIMIT
+                        monthlyStats.allowance
                       }
                     </span>
                   </p>
@@ -1988,15 +1926,7 @@ const Leave = () => {
                   />
 
                   <span>
-                    Quota
-                    Limit:{" "}
-                    {
-                      MONTHLY_PAID_LEAVE_LIMIT
-                    }{" "}
-                    Paid
-                    Leaves
-                    /
-                    Month
+                    {monthlyStats.allowance} paid leave days ({monthlyStats.carriedIn} carried over)
                   </span>
                 </div>
               </div>
@@ -2043,7 +1973,7 @@ const Leave = () => {
                     /{" "}
 
                     {
-                      MONTHLY_PAID_LEAVE_LIMIT
+                      monthlyStats.allowance
                     }
                   </p>
                 </div>
@@ -2065,7 +1995,7 @@ const Leave = () => {
                     /{" "}
 
                     {
-                      MONTHLY_PAID_LEAVE_LIMIT
+                      monthlyStats.allowance
                     }
                   </p>
                 </div>
@@ -2150,7 +2080,7 @@ const Leave = () => {
 
           Existing modal retained.
           Current leave list is passed so it can show the
-          3-day paid-leave warning.
+          paid leave balance warning.
       ===================================================== */}
 
       <ApplyLeaveModal
@@ -2168,6 +2098,7 @@ const Leave = () => {
         leaves={
           leaves
         }
+        employeeJoinDate={employeeJoinDate}
         employeeGender={
           employeeGender
         }

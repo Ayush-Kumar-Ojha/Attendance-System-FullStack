@@ -1830,7 +1830,7 @@ const Employees = () => {
           PAGE HEADER
       ================================================= */}
 
-      <div className="flex items-center justify-between gap-5 mb-8">
+      <div className="mb-8 space-y-3 @container">
         <div className="shrink-0">
           <h1 className="page-title">
             Employees
@@ -1841,9 +1841,9 @@ const Employees = () => {
           </p>
         </div>
 
-        <div className="flex items-center justify-end gap-2 flex-nowrap">
+        <div className="grid w-full grid-cols-5 gap-1 @min-[36rem]:gap-2">
           {/* Deleted Employees */}
-          <button
+          <button aria-label={`Deleted Employees (${deletedEmployees.length})`}
             type="button"
             onClick={() => {
               setShowDeletedEmployees(
@@ -1852,41 +1852,44 @@ const Employees = () => {
 
               fetchDeletedEmployees();
             }}
-            className="btn-secondary inline-flex items-center gap-2 whitespace-nowrap"
+            className="btn-secondary flex min-h-9 min-w-0 items-center justify-center gap-1 whitespace-nowrap px-1! py-1.5! text-center text-[10px]! leading-tight @min-[36rem]:text-xs! @min-[58rem]:text-sm!"
           >
-            <Trash2 className="h-4 w-4" />
+            <Trash2 className="hidden size-3.5 shrink-0 @min-[31rem]:block" />
 
-            Deleted Employees ({deletedEmployees.length})
+            <span className="hidden @min-[52rem]:inline">Deleted Employees ({deletedEmployees.length})</span>
+            <span className="@min-[52rem]:hidden">Deleted ({deletedEmployees.length})</span>
           </button>
 
           {/* Download Employee Data */}
-          <button
+          <button aria-label="Download Employee Data"
             type="button"
             onClick={
               exportEmployees
             }
-            className="btn-secondary inline-flex items-center gap-2 whitespace-nowrap"
+            className="btn-secondary flex min-h-9 min-w-0 items-center justify-center gap-1 whitespace-nowrap px-1! py-1.5! text-center text-[10px]! leading-tight @min-[36rem]:text-xs! @min-[58rem]:text-sm!"
           >
-            <Download className="h-4 w-4" />
+            <Download className="hidden size-3.5 shrink-0 @min-[31rem]:block" />
 
-            Download Employee Data
+            <span className="hidden @min-[52rem]:inline">Download Employee Data</span>
+            <span className="@min-[52rem]:hidden">Export</span>
           </button>
 
           {/* Excel Template */}
-          <button
+          <button aria-label="Excel Template"
             type="button"
             onClick={
               downloadEmployeeTemplate
             }
-            className="btn-secondary inline-flex items-center gap-2 whitespace-nowrap"
+            className="btn-secondary flex min-h-9 min-w-0 items-center justify-center gap-1 whitespace-nowrap px-1! py-1.5! text-center text-[10px]! leading-tight @min-[36rem]:text-xs! @min-[58rem]:text-sm!"
           >
-            <FileSpreadsheet className="h-4 w-4" />
+            <FileSpreadsheet className="hidden size-3.5 shrink-0 @min-[31rem]:block" />
 
-            Excel Template
+            <span className="hidden @min-[52rem]:inline">Excel Template</span>
+            <span className="@min-[52rem]:hidden">Template</span>
           </button>
 
           {/* Add Using Excel */}
-          <button
+          <button aria-label={uploadingExcel ? "Uploading…" : "Add Using Excel"}
             type="button"
             onClick={
               openExcelUpload
@@ -1894,32 +1897,34 @@ const Employees = () => {
             disabled={
               uploadingExcel
             }
-            className="btn-secondary inline-flex items-center gap-2 whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-60"
+            className="btn-secondary flex min-h-9 min-w-0 items-center justify-center gap-1 whitespace-nowrap px-1! py-1.5! text-center text-[10px]! leading-tight @min-[36rem]:text-xs! @min-[58rem]:text-sm! disabled:cursor-not-allowed disabled:opacity-60"
           >
             {uploadingExcel ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
+              <Loader2 className="hidden size-3.5 shrink-0 @min-[31rem]:block animate-spin" />
             ) : (
-              <Upload className="h-4 w-4" />
+              <Upload className="hidden size-3.5 shrink-0 @min-[31rem]:block" />
             )}
 
-            {uploadingExcel
+            <span className="hidden @min-[52rem]:inline">{uploadingExcel
               ? "Uploading..."
-              : "Add Using Excel"}
+              : "Add Using Excel"}</span>
+            <span className="@min-[52rem]:hidden">{uploadingExcel ? "Uploading" : "Import"}</span>
           </button>
 
           {/* Add Using Form */}
-          <button
+          <button aria-label="Add Using Form"
             type="button"
             onClick={() =>
               setShowCreateModal(
                 true
               )
             }
-            className="btn-primary inline-flex items-center gap-2 whitespace-nowrap"
+            className="btn-primary flex min-h-9 min-w-0 items-center justify-center gap-1 whitespace-nowrap px-1! py-1.5! text-center text-[10px]! leading-tight @min-[36rem]:text-xs! @min-[58rem]:text-sm!"
           >
-            <Plus className="h-4 w-4" />
+            <Plus className="hidden size-3.5 shrink-0 @min-[31rem]:block" />
 
-            Add Using Form
+            <span className="hidden @min-[52rem]:inline">Add Using Form</span>
+            <span className="@min-[52rem]:hidden">Add</span>
           </button>
         </div>
       </div>
