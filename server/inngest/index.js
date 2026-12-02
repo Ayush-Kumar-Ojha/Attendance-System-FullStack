@@ -1570,8 +1570,7 @@ export const functions = [
     // 7 PM NOT-CHECKED-OUT EMAIL
     // checkoutReminderCron,
 
-    // 7:15 PM AUTO CHECKOUT REMAINS ACTIVE
-    autoCheckoutCron,
+    // Checkout reminders are now displayed in the attendance page.
 
     // TEMPORARILY DISABLED:
     // 11 AM NOT-CHECKED-IN EMAIL

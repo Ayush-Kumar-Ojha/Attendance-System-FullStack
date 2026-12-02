@@ -290,6 +290,12 @@ export const dummyAttendanceData = [
 
 
 export function getWorkingHoursDisplay(record) {
+    if (!record.checkOut && record.checkIn) {
+        const dateOptions = { timeZone: "Asia/Kolkata" };
+        const recordDay = new Date(record.date || record.checkIn).toLocaleDateString("en-CA", dateOptions);
+        const today = new Date().toLocaleDateString("en-CA", dateOptions);
+        if (recordDay < today) return "—";
+    }
     if (record.workingHours != null) {
         const hrs = Math.floor(record.workingHours);
         const mins = Math.round((record.workingHours - hrs) * 60);

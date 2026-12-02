@@ -11,9 +11,9 @@ import {
     clockInOut,
     getAttendance,
     correctMissedAttendance,
+    getAttendanceCorrectionRequests,
+    reviewAttendanceCorrection,
 
-    getAdminAttendanceRecord,
-    adminOverrideAttendance,
     getAdminDailyAttendanceOverview,
 } from "../controllers/attendanceController.js";
 
@@ -31,8 +31,7 @@ attendanceRouter.post(
     clockInOut
 );
 
-// Employee self correction
-// Maximum 2 per month
+// Employee missed punch request
 attendanceRouter.post(
     "/correction",
     protect,
@@ -47,10 +46,9 @@ attendanceRouter.get(
 );
 
 // ============================================================
-// ADMIN ATTENDANCE OVERRIDE
+// ADMIN ATTENDANCE
 // ============================================================
 
-// Get one employee's attendance for selected date
 // Admin daily attendance overview
 attendanceRouter.get(
     "/admin/daily-overview",
@@ -59,12 +57,7 @@ attendanceRouter.get(
     getAdminDailyAttendanceOverview
 );
 
-// Unlimited admin attendance override
-attendanceRouter.put(
-    "/admin/override",
-    protect,
-    protectAdmin,
-    adminOverrideAttendance
-);
+attendanceRouter.get("/admin/correction-requests", protect, protectAdmin, getAttendanceCorrectionRequests);
+attendanceRouter.patch("/admin/correction-requests/:id", protect, protectAdmin, reviewAttendanceCorrection);
 
 export default attendanceRouter;

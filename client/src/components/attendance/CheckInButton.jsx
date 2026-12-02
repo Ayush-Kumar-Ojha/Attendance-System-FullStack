@@ -56,7 +56,7 @@ const getOfficeLocations = () => {
     return [];
 };
 
-const CheckInButton = ({ todayRecord, onAction }) => {
+const CheckInButton = ({ todayRecord, onAction, attendanceDate, showCheckoutReminder, onDismissReminder }) => {
     const [loading, setLoading] = useState(false);
     const [locating, setLocating] = useState(true);
     const [locationError, setLocationError] = useState(null);
@@ -253,7 +253,10 @@ const CheckInButton = ({ todayRecord, onAction }) => {
     const executeAttendance = async () => {
         setLoading(true);
         try {
-            await api.post("/attendance");
+            await api.post("/attendance", {
+                date: attendanceDate,
+                action: isCheckedIn ? "CHECK_OUT" : "CHECK_IN",
+            });
             toast.success(
                 isCheckedIn
                     ? "Clocked out successfully"
@@ -346,6 +349,16 @@ const CheckInButton = ({ todayRecord, onAction }) => {
 
     return (
         <>
+            {showCheckoutReminder && (
+                <section className="mb-4 rounded-xl border border-indigo-200 bg-indigo-50 p-4" aria-label="Checkout reminder">
+                    <p className="font-semibold text-indigo-950">Still working?</p>
+                    <p className="text-sm text-indigo-900">Clock out when you finish for the day.</p>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                        <button type="button" className="btn-primary" onClick={handleAttendanceClick} disabled={!canClock || loading}>Clock Out</button>
+                        <button type="button" className="btn-secondary" onClick={onDismissReminder}>Still Working</button>
+                    </div>
+                </section>
+            )}
             <div className="fixed bottom-6 right-6 z-40 flex flex-col items-end gap-2">
                 {/* Geofence Status Badge */}
                 <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white/95 px-3 py-2 text-xs font-medium shadow-md backdrop-blur">

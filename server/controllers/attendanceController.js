@@ -1,8 +1,7 @@
 import { inngest } from "../inngest/index.js";
 import Attendance from "../models/Attendance.js";
 import Employee from "../models/Employee.js";
-
-const MONTHLY_CORRECTION_LIMIT = 2;
+import CorrectionRequest from "../models/AttendanceCorrectionRequest.js";
 
 const MILLISECONDS_IN_DAY =
     24 * 60 * 60 * 1000;
@@ -88,131 +87,6 @@ const getISTDayRange = (
 };
 
 // ============================================================
-// CURRENT MONTH RANGE IN IST
-// ============================================================
-
-const getCurrentISTMonthRange = () => {
-    const now =
-        new Date();
-
-    const parts =
-        new Intl.DateTimeFormat(
-            "en-CA",
-            {
-                timeZone:
-                    "Asia/Kolkata",
-
-                year:
-                    "numeric",
-
-                month:
-                    "2-digit",
-            }
-        ).formatToParts(
-            now
-        );
-
-    const year =
-        parts.find(
-            (part) =>
-                part.type ===
-                "year"
-        )?.value;
-
-    const month =
-        parts.find(
-            (part) =>
-                part.type ===
-                "month"
-        )?.value;
-
-    const monthNumber =
-        Number(month);
-
-    const nextMonthYear =
-        monthNumber === 12
-            ? Number(year) + 1
-            : Number(year);
-
-    const nextMonth =
-        monthNumber === 12
-            ? 1
-            : monthNumber + 1;
-
-    const start =
-        new Date(
-            `${year}-${String(
-                monthNumber
-            ).padStart(
-                2,
-                "0"
-            )}-01T00:00:00+05:30`
-        );
-
-    const end =
-        new Date(
-            `${nextMonthYear}-${String(
-                nextMonth
-            ).padStart(
-                2,
-                "0"
-            )}-01T00:00:00+05:30`
-        );
-
-    return {
-        start,
-        end,
-    };
-};
-
-// ============================================================
-// GET EMPLOYEE CORRECTION USAGE
-// ============================================================
-
-const getEmployeeCorrectionUsage =
-    async (
-        employeeId
-    ) => {
-        const {
-            start,
-            end,
-        } =
-            getCurrentISTMonthRange();
-
-        const used =
-            await Attendance.countDocuments(
-                {
-                    employeeId,
-
-                    source:
-                        "EMPLOYEE_CORRECTION",
-
-                    correctedAt: {
-                        $gte:
-                            start,
-
-                        $lt:
-                            end,
-                    },
-                }
-            );
-
-        return {
-            used,
-
-            limit:
-                MONTHLY_CORRECTION_LIMIT,
-
-            remaining:
-                Math.max(
-                    MONTHLY_CORRECTION_LIMIT -
-                    used,
-                    0
-                ),
-        };
-    };
-
-// ============================================================
 // CLOCK IN / CLOCK OUT
 // ============================================================
 
@@ -264,15 +138,10 @@ export const clockInOut =
                     });
             }
 
-            const today =
-                new Date();
-
-            today.setHours(
-                0,
-                0,
-                0,
-                0
-            );
+            const now = new Date();
+            const dateString = now.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+            const { start, end } = getISTDayRange(dateString);
+            const today = new Date(dateString + "T00:00:00Z");
 
             const existing =
                 await Attendance.findOne(
@@ -280,16 +149,19 @@ export const clockInOut =
                         employeeId:
                             employee._id,
 
-                        date:
-                            today,
+                        date: { $gte: start, $lt: end },
                     }
                 );
 
-            const now =
-                new Date();
-
-            const dayOfWeek =
-                now.getDay();
+            if (req.body?.date && req.body.date !== dateString) {
+                return res.status(409).json({ error: "The attendance day changed. Refresh and try again." });
+            }
+            const action = req.body?.action;
+            if ((action === "CHECK_OUT" && !existing?.checkIn) ||
+                (action === "CHECK_IN" && existing)) {
+                return res.status(409).json({ error: "Your attendance changed. Refresh and try again." });
+            }
+            const dayOfWeek = today.getUTCDay();
 
             const isWeekend =
                 dayOfWeek === 0 ||
@@ -300,12 +172,9 @@ export const clockInOut =
             // ====================================================
 
             if (!existing) {
-                const isLate =
-                    now.getHours() > 9 ||
-                    (
-                        now.getHours() === 9 &&
-                        now.getMinutes() > 0
-                    );
+                const isLate = now.toLocaleTimeString("en-GB", {
+                    timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit",
+                }) > "09:00";
 
                 const attendance =
                     await Attendance.create(
@@ -522,10 +391,8 @@ export const getAttendance =
                         limit
                     );
 
-            const correctionUsage =
-                await getEmployeeCorrectionUsage(
-                    employee._id
-                );
+            const correctionRequests = await CorrectionRequest.find({ employeeId: employee._id })
+                .sort({ createdAt: -1 }).lean();
 
             return res.json(
                 {
@@ -537,7 +404,7 @@ export const getAttendance =
                             employee.isDeleted,
                     },
 
-                    correctionUsage,
+                    correctionRequests,
                 }
             );
 
@@ -560,812 +427,134 @@ export const getAttendance =
 // EMPLOYEE ATTENDANCE CORRECTION
 // ============================================================
 
-export const correctMissedAttendance =
-    async (
-        req,
-        res
-    ) => {
-        try {
-            const session =
-                req.session;
-
-            const userId =
-                req.user?._id ||
-                req.user?.id ||
-                session?.userId;
-
-            if (!userId) {
-                return res
-                    .status(401)
-                    .json({
-                        error:
-                            "Unauthorized",
-                    });
-            }
-
-            const employee =
-                await Employee.findOne({
-                    userId,
-                });
-
-            if (!employee) {
-                return res
-                    .status(404)
-                    .json({
-                        error:
-                            "Employee not found",
-                    });
-            }
-
-            if (
-                employee.isDeleted
-            ) {
-                return res
-                    .status(403)
-                    .json({
-                        error:
-                            "Your account is deactivated. You cannot correct attendance.",
-                    });
-            }
-
-            const {
-                date,
-                checkInTime,
-                checkOutTime,
-                reason,
-            } =
-                req.body;
-
-            if (
-                !date ||
-                !checkInTime ||
-                !checkOutTime ||
-                !reason?.trim()
-            ) {
-                return res
-                    .status(400)
-                    .json({
-                        error:
-                            "Date, clock in time, clock out time and reason are required.",
-                    });
-            }
-
-            // ====================================================
-            // PAST DATE ONLY
-            // ====================================================
-
-            const todayIST =
-                getTodayISTString();
-
-            if (
-                date >=
-                todayIST
-            ) {
-                return res
-                    .status(400)
-                    .json({
-                        error:
-                            "Attendance correction is allowed only for past dates.",
-                    });
-            }
-
-            // ====================================================
-            // MONTHLY LIMIT
-            // ====================================================
-
-            const correctionUsage =
-                await getEmployeeCorrectionUsage(
-                    employee._id
-                );
-
-            if (
-                correctionUsage.used >=
-                MONTHLY_CORRECTION_LIMIT
-            ) {
-                return res
-                    .status(400)
-                    .json({
-                        error:
-                            "You have already used your 2 attendance corrections for this month. Please contact HR/Admin for further corrections.",
-                    });
-            }
-
-            // ====================================================
-            // VALIDATE TIMES
-            // ====================================================
-
-            const checkIn =
-                new Date(
-                    `${date}T${checkInTime}:00+05:30`
-                );
-
-            const checkOut =
-                new Date(
-                    `${date}T${checkOutTime}:00+05:30`
-                );
-
-            if (
-                Number.isNaN(
-                    checkIn.getTime()
-                ) ||
-                Number.isNaN(
-                    checkOut.getTime()
-                )
-            ) {
-                return res
-                    .status(400)
-                    .json({
-                        error:
-                            "Invalid attendance date or time.",
-                    });
-            }
-
-            if (
-                checkOut <=
-                checkIn
-            ) {
-                return res
-                    .status(400)
-                    .json({
-                        error:
-                            "Clock out time must be after clock in time.",
-                    });
-            }
-
-            const {
-                start,
-                end,
-            } =
-                getISTDayRange(
-                    date
-                );
-
-            const existing =
-                await Attendance.findOne(
-                    {
-                        employeeId:
-                            employee._id,
-
-                        date: {
-                            $gte:
-                                start,
-
-                            $lt:
-                                end,
-                        },
-                    }
-                );
-
-            // ====================================================
-            // COMPLETED NORMAL RECORD CANNOT BE EDITED
-            // ====================================================
-
-            if (
-                existing &&
-                existing.checkIn &&
-                existing.checkOut &&
-                !existing.autoCheckedOut
-            ) {
-                return res
-                    .status(400)
-                    .json({
-                        error:
-                            existing.source ===
-                                "EMPLOYEE_CORRECTION"
-                                ? "You have already corrected attendance for this date."
-                                : "This date already has completed attendance. Please contact HR/Admin if it needs to be changed.",
-                    });
-            }
-
-            // ====================================================
-            // WORKING HOURS / DAY TYPE
-            // ====================================================
-
-            const workingHours =
-                getWorkingHours(
-                    checkIn,
-                    checkOut
-                );
-
-            const selectedDay =
-                new Date(
-                    `${date}T12:00:00+05:30`
-                );
-
-            const istDayName =
-                new Intl.DateTimeFormat(
-                    "en-US",
-                    {
-                        weekday:
-                            "short",
-
-                        timeZone:
-                            "Asia/Kolkata",
-                    }
-                ).format(
-                    selectedDay
-                );
-
-            const isWeekend =
-                istDayName ===
-                "Sat" ||
-                istDayName ===
-                "Sun";
-
-            const dayType =
-                getDayType(
-                    workingHours,
-                    isWeekend
-                );
-
-            const [
-                inHour,
-                inMinute,
-            ] =
-                checkInTime
-                    .split(":")
-                    .map(Number);
-
-            const isLate =
-                inHour > 9 ||
-                (
-                    inHour === 9 &&
-                    inMinute > 0
-                );
-
-            const now =
-                new Date();
-
-            let attendance;
-
-            if (existing) {
-                existing.checkIn =
-                    checkIn;
-
-                existing.checkOut =
-                    checkOut;
-
-                existing.workingHours =
-                    workingHours;
-
-                existing.dayType =
-                    dayType;
-
-                existing.status =
-                    isLate
-                        ? "LATE"
-                        : "PRESENT";
-
-                existing.isWeekendOrHoliday =
-                    isWeekend;
-
-                existing.source =
-                    "EMPLOYEE_CORRECTION";
-
-                existing.autoCheckedOut =
-                    false;
-
-                existing.correctionReason =
-                    reason.trim();
-
-                existing.correctedAt =
-                    now;
-
-                attendance =
-                    await existing.save();
-
-            } else {
-                attendance =
-                    await Attendance.create(
-                        {
-                            employeeId:
-                                employee._id,
-
-                            date:
-                                start,
-
-                            checkIn,
-
-                            checkOut,
-
-                            status:
-                                isLate
-                                    ? "LATE"
-                                    : "PRESENT",
-
-                            workingHours,
-
-                            dayType,
-
-                            isWeekendOrHoliday:
-                                isWeekend,
-
-                            source:
-                                "EMPLOYEE_CORRECTION",
-
-                            autoCheckedOut:
-                                false,
-
-                            correctionReason:
-                                reason.trim(),
-
-                            correctedAt:
-                                now,
-                        }
-                    );
-            }
-
-            const updatedUsage =
-                await getEmployeeCorrectionUsage(
-                    employee._id
-                );
-
-            return res.json(
-                {
-                    success:
-                        true,
-
-                    message:
-                        "Attendance corrected successfully.",
-
-                    data:
-                        attendance,
-
-                    correctionUsage:
-                        updatedUsage,
-                }
-            );
-
-        } catch (error) {
-            console.error(
-                "Attendance Correction Error:",
-                error
-            );
-
-            if (
-                error?.code ===
-                11000
-            ) {
-                return res
-                    .status(400)
-                    .json({
-                        error:
-                            "Attendance already exists for the selected date.",
-                    });
-            }
-
-            return res
-                .status(500)
-                .json({
-                    error:
-                        "Failed to correct attendance.",
-                });
+const attendanceForDate = (employeeId, date) => {
+    const { start, end } = getISTDayRange(date);
+    return Attendance.findOne({ employeeId, date: { $gte: start, $lt: end } });
+};
+
+const punchTime = (date, time) => {
+    if (typeof time !== "string" || !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) return null;
+    return new Date(`${date}T${time}:00+05:30`);
+};
+
+const checkRequestedPunches = (record, requested) => {
+    if ((requested.checkIn && record?.checkIn) || (requested.checkOut && record?.checkOut)) {
+        return "A requested punch already exists. Contact HR to change recorded punches.";
+    }
+    const checkIn = requested.checkIn || record?.checkIn;
+    const checkOut = requested.checkOut || record?.checkOut;
+    if (!checkIn || !checkOut) return "Request both times when both punches are missing.";
+    if (checkOut <= checkIn) return "Clock out must be after clock in.";
+    return "";
+};
+
+export const correctMissedAttendance = async (req, res) => {
+    try {
+        const userId = req.user?._id || req.user?.id || req.session?.userId;
+        const employee = await Employee.findOne({ userId });
+        if (!employee || employee.isDeleted || employee.isPermanentlyHidden) {
+            return res.status(403).json({ error: "An active employee account is required." });
         }
-    };
-
-// ============================================================
-// ADMIN - GET ATTENDANCE RECORD FOR EMPLOYEE + DATE
-// GET /api/attendance/admin/record
-// ============================================================
-
-export const getAdminAttendanceRecord =
-    async (
-        req,
-        res
-    ) => {
-        try {
-            const {
-                employeeId,
-                date,
-            } =
-                req.query;
-
-            if (
-                !employeeId ||
-                !date
-            ) {
-                return res
-                    .status(400)
-                    .json({
-                        error:
-                            "Employee and date are required.",
-                    });
-            }
-
-            const employee =
-                await Employee.findById(
-                    employeeId
-                );
-
-            if (!employee) {
-                return res
-                    .status(404)
-                    .json({
-                        error:
-                            "Employee not found.",
-                    });
-            }
-
-            const {
-                start,
-                end,
-            } =
-                getISTDayRange(
-                    date
-                );
-
-            const attendance =
-                await Attendance.findOne(
-                    {
-                        employeeId:
-                            employee._id,
-
-                        date: {
-                            $gte:
-                                start,
-
-                            $lt:
-                                end,
-                        },
-                    }
-                );
-
-            return res.json({
-                success:
-                    true,
-
-                data:
-                    attendance ||
-                    null,
-            });
-
-        } catch (error) {
-            console.error(
-                "Get Admin Attendance Record Error:",
-                error
-            );
-
-            return res
-                .status(500)
-                .json({
-                    error:
-                        "Failed to fetch attendance record.",
-                });
+        const { date, checkInTime, checkOutTime } = req.body;
+        const reason = typeof req.body.reason === "string" ? req.body.reason.trim() : "";
+        const calendarDate = typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date)
+            ? new Date(date + "T00:00:00Z")
+            : null;
+        const today = getTodayISTString();
+        if (!calendarDate || Number.isNaN(calendarDate.getTime()) ||
+            calendarDate.toISOString().slice(0, 10) !== date || date >= today ||
+            !reason || reason.length > 500 || (!checkInTime && !checkOutTime)) {
+            return res.status(400).json({ error: "Select a past date, enter the missing punch times, and provide a reason." });
         }
-    };
-
-// ============================================================
-// ADMIN - OVERRIDE ATTENDANCE
-// PUT /api/attendance/admin/override
-//
-// ADMIN HAS NO MONTHLY LIMIT
-// ============================================================
-
-export const adminOverrideAttendance =
-    async (
-        req,
-        res
-    ) => {
-        try {
-            const {
-                employeeId,
-                date,
-                status,
-                checkInTime,
-                checkOutTime,
-                reason,
-            } =
-                req.body;
-
-            // ====================================================
-            // BASIC VALIDATION
-            // ====================================================
-
-            if (
-                !employeeId ||
-                !date ||
-                !status ||
-                !reason?.trim()
-            ) {
-                return res
-                    .status(400)
-                    .json({
-                        error:
-                            "Employee, date, status and override reason are required.",
-                    });
-            }
-
-            if (
-                ![
-                    "PRESENT",
-                    "LATE",
-                    "ABSENT",
-                ].includes(
-                    status
-                )
-            ) {
-                return res
-                    .status(400)
-                    .json({
-                        error:
-                            "Invalid attendance status.",
-                    });
-            }
-
-            const employee =
-                await Employee.findById(
-                    employeeId
-                );
-
-            if (!employee) {
-                return res
-                    .status(404)
-                    .json({
-                        error:
-                            "Employee not found.",
-                    });
-            }
-
-            const {
-                start,
-                end,
-            } =
-                getISTDayRange(
-                    date
-                );
-
-            // ====================================================
-            // WEEKEND DETECTION
-            // ====================================================
-
-            const selectedDate =
-                new Date(
-                    `${date}T12:00:00+05:30`
-                );
-
-            const istDayName =
-                new Intl.DateTimeFormat(
-                    "en-US",
-                    {
-                        weekday:
-                            "short",
-
-                        timeZone:
-                            "Asia/Kolkata",
-                    }
-                ).format(
-                    selectedDate
-                );
-
-            const isWeekend =
-                istDayName ===
-                "Sat" ||
-                istDayName ===
-                "Sun";
-
-            let checkIn =
-                null;
-
-            let checkOut =
-                null;
-
-            let workingHours =
-                null;
-
-            let dayType =
-                null;
-
-            // ====================================================
-            // PRESENT / LATE
-            // ====================================================
-
-            if (
-                status !==
-                "ABSENT"
-            ) {
-                if (
-                    !checkInTime ||
-                    !checkOutTime
-                ) {
-                    return res
-                        .status(400)
-                        .json({
-                            error:
-                                "Clock in and clock out time are required for Present or Late attendance.",
-                        });
-                }
-
-                checkIn =
-                    new Date(
-                        `${date}T${checkInTime}:00+05:30`
-                    );
-
-                checkOut =
-                    new Date(
-                        `${date}T${checkOutTime}:00+05:30`
-                    );
-
-                if (
-                    Number.isNaN(
-                        checkIn.getTime()
-                    ) ||
-                    Number.isNaN(
-                        checkOut.getTime()
-                    )
-                ) {
-                    return res
-                        .status(400)
-                        .json({
-                            error:
-                                "Invalid clock in or clock out time.",
-                        });
-                }
-
-                if (
-                    checkOut <=
-                    checkIn
-                ) {
-                    return res
-                        .status(400)
-                        .json({
-                            error:
-                                "Clock out time must be after clock in time.",
-                        });
-                }
-
-                workingHours =
-                    getWorkingHours(
-                        checkIn,
-                        checkOut
-                    );
-
-                dayType =
-                    getDayType(
-                        workingHours,
-                        isWeekend
-                    );
-            }
-
-            // ====================================================
-            // FIND EXISTING RECORD
-            // ====================================================
-
-            let attendance =
-                await Attendance.findOne(
-                    {
-                        employeeId:
-                            employee._id,
-
-                        date: {
-                            $gte:
-                                start,
-
-                            $lt:
-                                end,
-                        },
-                    }
-                );
-
-            // ====================================================
-            // UPDATE EXISTING RECORD
-            // ====================================================
-
-            if (attendance) {
-                attendance.checkIn =
-                    checkIn;
-
-                attendance.checkOut =
-                    checkOut;
-
-                attendance.status =
-                    status;
-
-                attendance.workingHours =
-                    workingHours;
-
-                attendance.dayType =
-                    dayType;
-
-                attendance.isWeekendOrHoliday =
-                    isWeekend;
-
-                attendance.source =
-                    "ADMIN_OVERRIDE";
-
-                attendance.autoCheckedOut =
-                    false;
-
-                attendance.correctionReason =
-                    reason.trim();
-
-                attendance.correctedAt =
-                    new Date();
-
-                attendance =
-                    await attendance.save();
-
-            } else {
-                // =================================================
-                // CREATE NEW RECORD
-                // =================================================
-
-                attendance =
-                    await Attendance.create(
-                        {
-                            employeeId:
-                                employee._id,
-
-                            date:
-                                start,
-
-                            checkIn,
-
-                            checkOut,
-
-                            status,
-
-                            workingHours,
-
-                            dayType,
-
-                            isWeekendOrHoliday:
-                                isWeekend,
-
-                            source:
-                                "ADMIN_OVERRIDE",
-
-                            autoCheckedOut:
-                                false,
-
-                            correctionReason:
-                                reason.trim(),
-
-                            correctedAt:
-                                new Date(),
-                        }
-                    );
-            }
-
-            return res.json({
-                success:
-                    true,
-
-                message:
-                    status ===
-                        "ABSENT"
-                        ? "Employee marked absent successfully."
-                        : "Attendance overridden successfully.",
-
-                data:
-                    attendance,
-            });
-
-        } catch (error) {
-            console.error(
-                "Admin Attendance Override Error:",
-                error
-            );
-
-            if (
-                error?.code ===
-                11000
-            ) {
-                return res
-                    .status(400)
-                    .json({
-                        error:
-                            "An attendance record already exists for this employee and date.",
-                    });
-            }
-
-            return res
-                .status(500)
-                .json({
-                    error:
-                        "Failed to override attendance.",
-                });
+        const requested = { checkIn: punchTime(date, checkInTime), checkOut: punchTime(date, checkOutTime) };
+        if ((checkInTime && !requested.checkIn) || (checkOutTime && !requested.checkOut)) {
+            return res.status(400).json({ error: "Enter valid punch times." });
         }
-    };
+        const record = await attendanceForDate(employee._id, date);
+        const invalid = checkRequestedPunches(record, requested);
+        if (invalid) return res.status(409).json({ error: invalid });
+        const month = today.slice(0, 7);
+        await CorrectionRequest.init();
+        const request = await CorrectionRequest.create({
+            employeeId: employee._id, date, month, reason, requested,
+            original: { checkIn: record?.checkIn || null, checkOut: record?.checkOut || null },
+        });
+        return res.status(201).json({ request, message: "Attendance request sent for approval." });
+    } catch (error) {
+        if (error.code === 11000 && error.keyPattern?.date) {
+            return res.status(409).json({ error: "A request for this date is already pending." });
+        }
+        console.error("Attendance request failed:", error);
+        return res.status(500).json({ error: "Could not submit the attendance request." });
+    }
+};
+
+export const getAttendanceCorrectionRequests = async (req, res) => {
+    try {
+        const requests = await CorrectionRequest.find({ status: "PENDING" })
+            .populate("employeeId", "name firstName lastName").sort({ createdAt: 1 }).lean();
+        return res.json({ data: requests });
+    } catch (error) {
+        console.error("Attendance request lookup failed:", error);
+        return res.status(500).json({ error: "Could not load attendance requests." });
+    }
+};
+
+export const reviewAttendanceCorrection = async (req, res) => {
+    const { decision } = req.body;
+    const reason = typeof req.body.reason === "string" ? req.body.reason.trim() : "";
+    const reviewedBy = req.user?._id || req.user?.id || req.session?.userId;
+    if (!["APPROVED", "REJECTED"].includes(decision) || reason.length > 500 ||
+        (decision === "REJECTED" && !reason) || !/^[a-f\d]{24}$/i.test(req.params.id)) {
+        return res.status(400).json({ error: "Choose a valid request and provide a reason when rejecting it." });
+    }
+    try {
+        await Attendance.db.transaction(async session => {
+            const request = await CorrectionRequest.findOne({ _id: req.params.id, status: "PENDING" }).session(session);
+            if (!request) throw Object.assign(new Error("This request has already been reviewed or no longer exists."), { status: 409 });
+            if (decision === "APPROVED") {
+                let record = await attendanceForDate(request.employeeId, request.date).session(session);
+                if (["checkIn", "checkOut"].some(key =>
+                    (record?.[key]?.getTime() ?? null) !== (request.original?.[key]?.getTime() ?? null)
+                )) {
+                    throw Object.assign(new Error("The recorded punches changed after this request was submitted."), { status: 409 });
+                }
+                const invalid = checkRequestedPunches(record, request.requested);
+                if (invalid) throw Object.assign(new Error(invalid), { status: 409 });
+                const date = new Date(request.date + "T00:00:00Z");
+                const weekend = [0, 6].includes(date.getUTCDay());
+                if (!record) record = new Attendance({ employeeId: request.employeeId, date, isWeekendOrHoliday: weekend });
+                record.checkIn = request.requested.checkIn || record.checkIn;
+                record.checkOut = request.requested.checkOut || record.checkOut;
+                record.workingHours = getWorkingHours(record.checkIn, record.checkOut);
+                record.dayType = getDayType(record.workingHours, record.isWeekendOrHoliday);
+                if (request.requested.checkIn) {
+                    const arrival = record.checkIn.toLocaleTimeString("en-GB", {
+                        timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit",
+                    });
+                    record.status = arrival > "09:00" ? "LATE" : "PRESENT";
+                }
+                record.source = "ADMIN_OVERRIDE";
+                record.autoCheckedOut = false;
+                record.correctionReason = request.reason;
+                record.correctedAt = new Date();
+                await record.save({ session });
+            }
+            request.status = decision;
+            request.reviewedBy = reviewedBy;
+            request.reviewedAt = new Date();
+            request.reviewReason = reason;
+            await request.save({ session });
+        });
+        return res.json({ message: decision === "APPROVED" ? "Attendance corrected." : "Attendance request rejected." });
+    } catch (error) {
+        if (error.status) return res.status(error.status).json({ error: error.message });
+        if (error.code === 11000) return res.status(409).json({ error: "Attendance changed. Refresh and review again." });
+        console.error("Attendance request review failed:", error);
+        return res.status(500).json({ error: "Could not review the attendance request." });
+    }
+};
+
 export const getAdminDailyAttendanceOverview = async (req, res) => {
     try {
         const date =

@@ -13,7 +13,10 @@ import {
 
 const AttendanceHistory = ({
     history,
+    today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }),
+    correctionRequests = [],
 }) => {
+    const pendingDates = new Set(correctionRequests.filter(request => request.status === "PENDING").map(request => request.date));
     return (
         <div className="card overflow-hidden">
 
@@ -76,6 +79,9 @@ const AttendanceHistory = ({
                                 (
                                     record
                                 ) => {
+                                    const date = new Date(record.date).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+                                    const pending = pendingDates.has(date);
+                                    const missingCheckout = date < today && record.checkIn && !record.checkOut;
                                     const originalDayType =
                                         getDayTypeDisplay(
                                             record
@@ -94,7 +100,7 @@ const AttendanceHistory = ({
                                     ) {
                                         dayType = {
                                             label:
-                                                "In Progress",
+                                                pending ? "Pending Approval" : missingCheckout ? "Missing Checkout" : "In Progress",
 
                                             className:
                                                 "badge-info",
@@ -161,12 +167,9 @@ const AttendanceHistory = ({
                                                 <div className="flex flex-col gap-1">
 
                                                     <span>
-                                                        {format(
-                                                            new Date(
-                                                                record.date
-                                                            ),
-                                                            "MMM dd, yyyy"
-                                                        )}
+                                                        {new Date(record.date).toLocaleDateString("en-IN", {
+                                                            timeZone: "Asia/Kolkata", day: "numeric", month: "short", year: "numeric",
+                                                        })}
                                                     </span>
 
                                                     {isCorrection && (
@@ -216,7 +219,7 @@ const AttendanceHistory = ({
 
                                             <td className="px-6 py-4 text-slate-600">
 
-                                                {record.checkOut
+                                                {pending && !record.checkOut ? "Pending Approval" : missingCheckout ? "Missing Checkout" : record.checkOut
                                                     ? format(
                                                           new Date(
                                                               record.checkOut

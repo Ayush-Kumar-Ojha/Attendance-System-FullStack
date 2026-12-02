@@ -1,7 +1,7 @@
+import { createPortal } from "react-dom";
 import {
     useCallback,
     useEffect,
-    useMemo,
     useState,
 } from "react";
 
@@ -10,7 +10,6 @@ import {
     CheckCircle2,
     Clock3,
     PencilLine,
-    ShieldAlert,
     X,
 } from "lucide-react";
 
@@ -25,6 +24,8 @@ import api from "../api/axios";
 import toast from "react-hot-toast";
 
 import Loading from "../components/Loading";
+
+const attendanceDate = (date) => new Date(date).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
 
 const Attendance = () => {
     const [
@@ -46,26 +47,6 @@ const Attendance = () => {
         setIsDeleted,
     ] = useState(
         false
-    );
-
-    // ============================================================
-    // CORRECTION USAGE
-    // ============================================================
-
-    const [
-        correctionUsage,
-        setCorrectionUsage,
-    ] = useState(
-        {
-            used:
-                0,
-
-            limit:
-                2,
-
-            remaining:
-                2,
-        }
     );
 
     // ============================================================
@@ -109,6 +90,13 @@ const Attendance = () => {
     // FETCH ATTENDANCE
     // ============================================================
 
+    const [correctionRequests, setCorrectionRequests] = useState([]);
+    const [punchType, setPunchType] = useState("both");
+    const [requestError, setRequestError] = useState("");
+    const [requestSent, setRequestSent] = useState(false);
+    const [now, setNow] = useState(() => new Date());
+    const [dismissedReminderDate, setDismissedReminderDate] = useState("");
+
     const fetchData =
         useCallback(
             async () => {
@@ -118,8 +106,8 @@ const Attendance = () => {
                             "/attendance"
                         );
 
-                    const json =
-                        res.data;
+                    const json = res.data;
+                    setCorrectionRequests(json.correctionRequests || []);
 
                     setHistory(
                         json.data ||
@@ -132,14 +120,6 @@ const Attendance = () => {
                                 ?.isDeleted
                         )
                     );
-
-                    if (
-                        json.correctionUsage
-                    ) {
-                        setCorrectionUsage(
-                            json.correctionUsage
-                        );
-                    }
 
                 } catch (
                     error
@@ -163,69 +143,39 @@ const Attendance = () => {
             []
         );
 
-    useEffect(
-        () => {
-            fetchData();
-        },
-        [
-            fetchData,
-        ]
+    const today = attendanceDate(now);
+    const maxCorrectionDate = attendanceDate(new Date(now.getTime() - 86400000));
+    useEffect(() => {
+        fetchData();
+    }, [fetchData, today]);
+
+    useEffect(() => {
+        const syncClock = () => setNow(new Date());
+        const clock = window.setInterval(syncClock, 1000);
+        const refresh = window.setInterval(() => {
+            if (!document.hidden) fetchData();
+        }, 30000);
+        const onVisibility = () => {
+            syncClock();
+            if (!document.hidden) fetchData();
+        };
+        document.addEventListener("visibilitychange", onVisibility);
+        return () => {
+            window.clearInterval(clock);
+            window.clearInterval(refresh);
+            document.removeEventListener("visibilitychange", onVisibility);
+        };
+    }, [fetchData]);
+
+    const todayRecord = history.find(record => attendanceDate(record.date) === today);
+    const missingYesterday = history.some(record =>
+        attendanceDate(record.date) === maxCorrectionDate && record.checkIn && !record.checkOut
     );
-
-    // ============================================================
-    // YESTERDAY
-    // Maximum selectable correction date.
-    // ============================================================
-
-    const maxCorrectionDate =
-        useMemo(
-            () => {
-                const yesterday =
-                    new Date();
-
-                yesterday.setDate(
-                    yesterday.getDate() -
-                        1
-                );
-
-                return yesterday.toLocaleDateString(
-                    "en-CA"
-                );
-            },
-            []
-        );
-
-    // ============================================================
-    // TODAY RECORD
-    // ============================================================
-
-    const todayRecord =
-        useMemo(
-            () => {
-                const today =
-                    new Date();
-
-                today.setHours(
-                    0,
-                    0,
-                    0,
-                    0
-                );
-
-                return history.find(
-                    (
-                        record
-                    ) =>
-                        new Date(
-                            record.date
-                        ).toDateString() ===
-                        today.toDateString()
-                );
-            },
-            [
-                history,
-            ]
-        );
+    const reminderTimeReached = now.toLocaleTimeString("en-GB", {
+        timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit",
+    }) >= "19:15";
+    const showCheckoutReminder = reminderTimeReached && todayRecord?.checkIn &&
+        !todayRecord?.checkOut && dismissedReminderDate !== today;
 
     // ============================================================
     // FORM CHANGE
@@ -269,17 +219,6 @@ const Attendance = () => {
                 return;
             }
 
-            if (
-                correctionUsage.remaining <=
-                0
-            ) {
-                toast.error(
-                    "You have already used your 2 attendance corrections for this month. Please contact HR/Admin."
-                );
-
-                return;
-            }
-
             setCorrectionForm(
                 {
                     date:
@@ -296,6 +235,9 @@ const Attendance = () => {
                 }
             );
 
+            setRequestError("");
+            setRequestSent(false);
+            setPunchType("both");
             setShowCorrectionModal(
                 true
             );
@@ -305,116 +247,40 @@ const Attendance = () => {
     // SUBMIT CORRECTION
     // ============================================================
 
-    const submitCorrection =
-        async (
-            event
-        ) => {
-            event.preventDefault();
+    const submitCorrection = async (event) => {
+        event.preventDefault();
+        if (correctionSubmitting) return;
+        const { date, checkInTime, checkOutTime, reason } = correctionForm;
+        const checkIn = punchType === "out" ? undefined : checkInTime;
+        const checkOut = punchType === "in" ? undefined : checkOutTime;
+        let error = "";
+        if (!date) error = "Select the attendance date.";
+        else if (date > maxCorrectionDate) error = "Select a past attendance date.";
+        else if (punchType !== "out" && !checkIn) error = "Enter the missing check-in time.";
+        else if (punchType !== "in" && !checkOut) error = "Enter the missing checkout time.";
+        else if (checkIn && checkOut && checkOut <= checkIn) error = "Checkout must be after check-in.";
+        else if (!reason.trim()) error = "Enter a reason for the request.";
+        setRequestError(error);
+        if (error) return;
 
-            if (
-                !correctionForm.date ||
-                !correctionForm.checkInTime ||
-                !correctionForm.checkOutTime ||
-                !correctionForm.reason.trim()
-            ) {
-                toast.error(
-                    "Please fill all attendance correction fields."
-                );
-
-                return;
+        setCorrectionSubmitting(true);
+        try {
+            const { data } = await api.post("/attendance/correction", {
+                date, checkInTime: checkIn, checkOutTime: checkOut, reason: reason.trim(),
+            });
+            if (data?.request) {
+                setCorrectionRequests(current => [data.request, ...current.filter(item => item._id !== data.request._id)]);
             }
-
-            if (
-                correctionForm.checkOutTime <=
-                correctionForm.checkInTime
-            ) {
-                toast.error(
-                    "Clock out time must be after clock in time."
-                );
-
-                return;
-            }
-
-            try {
-                setCorrectionSubmitting(
-                    true
-                );
-
-                const response =
-                    await api.post(
-                        "/attendance/correction",
-                        {
-                            date:
-                                correctionForm.date,
-
-                            checkInTime:
-                                correctionForm.checkInTime,
-
-                            checkOutTime:
-                                correctionForm.checkOutTime,
-
-                            reason:
-                                correctionForm.reason.trim(),
-                        }
-                    );
-
-                toast.success(
-                    response.data
-                        ?.message ||
-                        "Attendance corrected successfully"
-                );
-
-                if (
-                    response.data
-                        ?.correctionUsage
-                ) {
-                    setCorrectionUsage(
-                        response.data
-                            .correctionUsage
-                    );
-                }
-
-                setShowCorrectionModal(
-                    false
-                );
-
-                setCorrectionForm(
-                    {
-                        date:
-                            "",
-
-                        checkInTime:
-                            "",
-
-                        checkOutTime:
-                            "",
-
-                        reason:
-                            "",
-                    }
-                );
-
-                await fetchData();
-
-            } catch (
-                error
-            ) {
-                toast.error(
-                    error
-                        ?.response
-                        ?.data
-                        ?.error ||
-                        error
-                            ?.message ||
-                        "Failed to correct attendance"
-                );
-
-            } finally {
-                setCorrectionSubmitting(
-                    false
-                );
-            }
-        };
+            setShowCorrectionModal(false);
+            setRequestSent(true);
+            toast.success("Request sent to HR for approval.");
+            await fetchData();
+        } catch (error) {
+            setRequestError(error.response?.data?.error || error.message || "Could not send the request. Please try again.");
+        } finally {
+            setCorrectionSubmitting(false);
+        }
+    };
 
     if (
         loading
@@ -466,7 +332,15 @@ const Attendance = () => {
 
                 <div className="mb-8">
 
+                    {missingYesterday && (
+                        <p role="status" className="mb-4 rounded-xl bg-amber-50 p-4 text-sm text-amber-900">
+                            Yesterday’s checkout is missing. You can clock in today and raise a request for yesterday’s checkout.
+                        </p>
+                    )}
                     <CheckInButton
+                        showCheckoutReminder={showCheckoutReminder}
+                        attendanceDate={today}
+                        onDismissReminder={() => setDismissedReminderDate(today)}
                         todayRecord={
                             todayRecord
                         }
@@ -514,33 +388,13 @@ const Attendance = () => {
                             <div className="flex flex-wrap items-center gap-2">
 
                                 <h3 className="font-semibold text-slate-900">
-                                    Missed Attendance Correction
+                                    Attendance Requests
                                 </h3>
-
-                                <span className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-600">
-
-                                    {
-                                        correctionUsage.used
-                                    }{" "}
-                                    /{" "}
-                                    {
-                                        correctionUsage.limit
-                                    }{" "}
-                                    Used
-
-                                </span>
 
                             </div>
 
                             <p className="mt-1 max-w-2xl text-sm leading-relaxed text-slate-500">
-                                Forgot to mark
-                                attendance on a
-                                previous date? You
-                                can correct missed
-                                attendance up to{" "}
-                                <strong className="font-semibold text-slate-700">
-                                    2 times per month
-                                </strong>.
+                                Request a missing check-in or checkout for admin approval.
                             </p>
 
                             <div className="mt-3 flex flex-wrap gap-4 text-xs">
@@ -557,26 +411,6 @@ const Attendance = () => {
 
                                 </div>
 
-                                <div className="flex items-center gap-1.5 text-slate-500">
-
-                                    <Clock3
-                                        size={
-                                            14
-                                        }
-                                    />
-
-                                    {
-                                        correctionUsage.remaining
-                                    }{" "}
-                                    correction
-                                    {correctionUsage.remaining !==
-                                    1
-                                        ? "s"
-                                        : ""}{" "}
-                                    remaining
-
-                                </div>
-
                             </div>
 
                         </div>
@@ -588,70 +422,11 @@ const Attendance = () => {
                         onClick={
                             openCorrectionModal
                         }
-                        disabled={
-                            isDeleted ||
-                            correctionUsage.remaining <=
-                                0
-                        }
-                        className={`shrink-0 rounded-xl px-4 py-2.5 text-sm font-semibold transition ${
-                            correctionUsage.remaining >
-                                0 &&
-                            !isDeleted
-                                ? "bg-indigo-600 text-white shadow-sm hover:bg-indigo-700"
-                                : "cursor-not-allowed bg-slate-100 text-slate-400"
-                        }`}
+                        disabled={isDeleted}
+                        className="btn-primary shrink-0 disabled:opacity-50"
                     >
-
-                        {correctionUsage.remaining >
-                        0
-                            ? "Correct Missed Attendance"
-                            : "Monthly Limit Reached"}
-
+                        Raise Attendance Request
                     </button>
-
-                </div>
-
-                {/* LIMIT PROGRESS */}
-
-                <div className="border-t border-slate-100 bg-slate-50/60 px-5 py-3">
-
-                    <div className="flex items-center justify-between text-xs">
-
-                        <span className="font-medium text-slate-500">
-                            Monthly correction
-                            usage
-                        </span>
-
-                        <span className="font-semibold text-slate-700">
-
-                            {
-                                correctionUsage.used
-                            }{" "}
-                            of{" "}
-                            {
-                                correctionUsage.limit
-                            }
-
-                        </span>
-
-                    </div>
-
-                    <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-200">
-
-                        <div
-                            className="h-full rounded-full bg-indigo-500 transition-all"
-                            style={{
-                                width:
-                                    `${Math.min(
-                                        (correctionUsage.used /
-                                            correctionUsage.limit) *
-                                            100,
-                                        100
-                                    )}%`,
-                            }}
-                        />
-
-                    </div>
 
                 </div>
 
@@ -661,7 +436,27 @@ const Attendance = () => {
                 HISTORY
             ===================================================== */}
 
+            {requestSent && (
+                <p role="status" className="mb-4 rounded-xl bg-emerald-50 p-4 text-sm font-medium text-emerald-900">
+                    Request sent to HR for approval.
+                </p>
+            )}
+            {correctionRequests.length > 0 && (
+                <section className="card mb-6 space-y-3 p-5">
+                    <h3 className="font-semibold">My attendance requests</h3>
+                    <ul className="space-y-2 text-sm">
+                        {correctionRequests.map(request => (
+                            <li key={request._id} className="rounded-lg border border-slate-200 p-3">
+                                <strong>{request.date}</strong> · {request.status === "PENDING" ? "Pending Approval" : request.status === "APPROVED" ? "Approved" : "Rejected"}
+                                {request.reviewReason && <p className="mt-1">{request.reviewReason}</p>}
+                            </li>
+                        ))}
+                    </ul>
+                </section>
+            )}
             <AttendanceHistory
+                today={today}
+                correctionRequests={correctionRequests}
                 history={
                     history
                 }
@@ -671,20 +466,20 @@ const Attendance = () => {
                 CORRECTION MODAL
             ===================================================== */}
 
-            {showCorrectionModal && (
+            {showCorrectionModal && createPortal(
 
                 <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-950/40 p-4 backdrop-blur-sm">
 
-                    <div className="w-full max-w-lg overflow-hidden rounded-2xl bg-white shadow-2xl">
+                    <div role="dialog" aria-modal="true" aria-labelledby="raise-attendance-title" className="flex max-h-[calc(100dvh-2rem)] w-full max-w-lg flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
 
                         {/* HEADER */}
 
-                        <div className="flex items-start justify-between border-b border-slate-100 px-6 py-5">
+                        <div className="flex shrink-0 items-start justify-between border-b border-slate-100 px-6 py-5">
 
                             <div>
 
-                                <h2 className="text-lg font-bold text-slate-900">
-                                    Correct Missed Attendance
+                                <h2 id="raise-attendance-title" className="text-lg font-bold text-slate-900">
+                                    Raise Attendance Request
                                 </h2>
 
                                 <p className="mt-1 text-xs text-slate-500">
@@ -706,6 +501,8 @@ const Attendance = () => {
                                         false
                                     )
                                 }
+                                aria-label="Close attendance request"
+                                autoFocus
                                 className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-50"
                             >
 
@@ -719,56 +516,14 @@ const Attendance = () => {
 
                         </div>
 
-                        {/* LIMIT INFORMATION */}
-
-                        <div className="mx-6 mt-5 flex items-start gap-3 rounded-xl border border-indigo-100 bg-indigo-50 p-4">
-
-                            <ShieldAlert
-                                size={
-                                    18
-                                }
-                                className="mt-0.5 shrink-0 text-indigo-600"
-                            />
-
-                            <div className="text-xs leading-relaxed text-indigo-900">
-
-                                <p className="font-semibold">
-                                    Monthly correction
-                                    allowance
-                                </p>
-
-                                <p className="mt-1 text-indigo-700">
-                                    You have used{" "}
-                                    <strong>
-                                        {
-                                            correctionUsage.used
-                                        }
-                                    </strong>{" "}
-                                    of{" "}
-                                    <strong>
-                                        {
-                                            correctionUsage.limit
-                                        }
-                                    </strong>{" "}
-                                    corrections this
-                                    month. After the
-                                    limit is reached,
-                                    further changes
-                                    must be handled by
-                                    HR/Admin.
-                                </p>
-
-                            </div>
-
-                        </div>
-
                         {/* FORM */}
 
                         <form
+                            noValidate
                             onSubmit={
                                 submitCorrection
                             }
-                            className="space-y-5 p-6"
+                            className="min-h-0 space-y-5 overflow-y-auto overscroll-contain p-6"
                         >
 
                             {/* DATE */}
@@ -803,6 +558,15 @@ const Attendance = () => {
 
                             </div>
 
+                            <label className="block text-sm font-medium text-slate-700">
+                                Missing punch
+                                <select className="mt-1 block w-full" value={punchType} onChange={event => setPunchType(event.target.value)}>
+                                    <option value="in">Check-in only</option>
+                                    <option value="out">Checkout only</option>
+                                    <option value="both">Both</option>
+                                </select>
+                            </label>
+
                             {/* TIMES */}
 
                             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -816,6 +580,7 @@ const Attendance = () => {
                                     <input
                                         type="time"
                                         name="checkInTime"
+                                        disabled={punchType === "out"}
                                         value={
                                             correctionForm.checkInTime
                                         }
@@ -837,6 +602,7 @@ const Attendance = () => {
                                     <input
                                         type="time"
                                         name="checkOutTime"
+                                        disabled={punchType === "in"}
                                         value={
                                             correctionForm.checkOutTime
                                         }
@@ -895,17 +661,12 @@ const Attendance = () => {
                                     Note:
                                 </strong>{" "}
 
-                                Completed normal
-                                attendance records
-                                cannot be edited by
-                                employees. An
-                                auto-checkout or
-                                genuinely missed
-                                attendance record can
-                                be corrected using
-                                this feature.
-
+                                Use this form for missing punches. Contact HR to change a time that is already recorded.
                             </div>
+
+                            {requestError && (
+                                <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-800">{requestError}</p>
+                            )}
 
                             {/* BUTTONS */}
 
@@ -956,7 +717,7 @@ const Attendance = () => {
                                                 }
                                             />
 
-                                            Save Correction
+                                            Send Request
                                         </>
 
                                     )}
@@ -966,13 +727,10 @@ const Attendance = () => {
                             </div>
 
                         </form>
-
                     </div>
-
-                </div>
-
+                </div>,
+                document.body
             )}
-
         </div>
     );
 };
