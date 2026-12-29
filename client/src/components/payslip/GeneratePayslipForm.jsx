@@ -316,7 +316,7 @@ const GeneratePayslipForm = ({
 
     const basic = parseFloat(basicSalary) || 0;
 
-    const hra = basic * 0.4;
+    const hra = basic * 0.5;
 
     const special = parseFloat(specialAllowance) || 0;
     const site = parseFloat(siteAllowance) || 0;
@@ -817,7 +817,7 @@ const GeneratePayslipForm = ({
                                     />
 
                                     <ReadOnlyRow
-                                        label="HRA (40% of Basic)"
+                                        label="HRA (50% of Basic)"
                                         value={hra}
                                     />
 

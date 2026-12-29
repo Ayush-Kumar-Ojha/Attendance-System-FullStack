@@ -9,7 +9,7 @@ const PayslipList = ({ payslips = [], isAdmin }) => {
         }
         // Fallback calculation if netSalary is not returned properly by backend
         const basic = Number(p.basicSalary || 0);
-        const allowances = Number(p.allowances || (p.hra || basic * 0.4) + (p.specialAllowance || 0) + (p.siteAllowance || 0) + (p.conveyance || 0));
+        const allowances = Number(p.allowances || (p.hra || basic * 0.5) + (p.specialAllowance || 0) + (p.siteAllowance || 0) + (p.conveyance || 0));
         const deductions = Number(p.deductions || (p.pfEmployeeContribution || basic * 0.12) + (p.professionalTax || 0) + (p.medicalInsuranceEmployee || 0));
         return basic + allowances - deductions;
     };

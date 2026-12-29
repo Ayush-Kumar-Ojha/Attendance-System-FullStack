@@ -30,7 +30,7 @@ export const createPayslip = async (req, res) => {
         }
 
         const basic = Number(basicSalary);
-        const hraVal = Number(hra) || basic * 0.4;
+        const hraVal = Number(hra) || basic * 0.5;
         const specialAllowanceVal = Number(specialAllowance) || 0;
         const siteAllowanceVal = Number(siteAllowance) || 0;
         const conveyanceVal = Number(conveyance) || 0;

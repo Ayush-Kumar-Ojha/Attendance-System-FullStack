@@ -218,7 +218,7 @@ const PrintPayslip = () => {
             ? Number(
                 payslip.hra
             )
-            : basic * 0.4;
+            : basic * 0.5;
 
     const specialAllowance =
         Number(
